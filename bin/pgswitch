@@ -1,0 +1,154 @@
+#!/bin/bash
+set -e
+
+BASE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+
+CONFIG_FILE="$BASE_DIR/config/pgswitch.conf"
+LOG_DIR="$BASE_DIR/logs"
+LOG_FILE="$LOG_DIR/pgswitch.log"
+
+mkdir -p "$LOG_DIR"
+
+# ================= LOAD CONFIG =================
+[ -f "$CONFIG_FILE" ] && source "$CONFIG_FILE"
+
+# ================= COLORS =================
+GREEN="\033[32m"
+YELLOW="\033[33m"
+RED="\033[31m"
+CYAN="\033[36m"
+BOLD="\033[1m"
+RESET="\033[0m"
+
+GREEN_DOT="${GREEN}🟢${RESET}"
+YELLOW_DOT="${YELLOW}🟡${RESET}"
+RED_DOT="${RED}🔴${RESET}"
+
+# ================= LOGGING =================
+log(){
+echo "$(date '+%F %T') [$1] $2" >> "$LOG_FILE"
+}
+
+# ================= ALERT =================
+alert_sound(){
+paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || printf '\a'
+}
+
+flash_alert(){
+for i in {1..2}; do
+echo -e "${RED}${BOLD}\033[5mCRITICAL DATABASE ALERT${RESET}"
+sleep .4
+clear
+done
+}
+
+alert(){
+flash_alert
+alert_sound
+echo -e "${RED}ALERT: $1${RESET}"
+log ERROR "$1"
+}
+
+# ================= UI =================
+banner(){
+clear
+echo "pgSwitch • PostgreSQL HA Manager"
+echo "────────────────────────────────────────"
+}
+
+divider(){
+echo "────────────────────────────────────────"
+}
+
+# ================= CONFIG INPUT =================
+get_nodes(){
+
+echo ""
+echo "Cluster Configuration"
+divider
+echo "Press ENTER to keep default"
+
+read -p "Local Node [$LOCAL_NODE]: " L
+read -p "Peer Node  [$PEER_NODE]: " P
+
+THIS_IP=${L:-$LOCAL_NODE}
+OTHER_IP=${P:-$PEER_NODE}
+
+log INFO "Using nodes $THIS_IP <-> $OTHER_IP"
+}
+
+# ================= TOPOLOGY =================
+topology(){
+
+STATE=$1
+
+case "$STATE" in
+streaming) DOT=$GREEN_DOT ;;
+*) DOT=$RED_DOT ;;
+esac
+
+echo ""
+echo "Cluster Topology"
+divider
+printf " PRIMARY %b────────────%b STANDBY\n" \
+"$GREEN_DOT" "$DOT"
+printf " %-15s %-15s\n" "$OTHER_IP" "$THIS_IP"
+}
+
+# ================= WATCH MODE =================
+watch_mode(){
+
+log INFO "Monitor started"
+
+while true; do
+banner
+
+SERVICE=$(systemctl is-active postgresql)
+
+ROLE=$(sudo -u postgres psql -tAc \
+"SELECT CASE WHEN pg_is_in_recovery()
+THEN 'SECONDARY' ELSE 'PRIMARY' END;" 2>/dev/null)
+
+REPL=$(sudo -u postgres psql -tAc \
+"SELECT status FROM pg_stat_wal_receiver;" 2>/dev/null)
+
+LAG=$(sudo -u postgres psql -tAc \
+"SELECT COALESCE(EXTRACT(EPOCH FROM now()-pg_last_xact_replay_timestamp())::int,0);" 2>/dev/null)
+
+[ -z "$REPL" ] && REPL="DOWN"
+
+topology "$REPL"
+
+echo ""
+echo "Cluster Status"
+divider
+printf "%-15s %s\n" "Role" "$ROLE"
+printf "%-15s %s\n" "Service" "$SERVICE"
+printf "%-15s %s\n" "Replication" "$REPL"
+printf "%-15s %ss\n" "Lag" "$LAG"
+
+if [ "$SERVICE" != "active" ]; then
+alert "PostgreSQL DOWN"
+fi
+
+if [[ "$REPL" != "streaming" && "$ROLE" == "SECONDARY" ]]; then
+alert "Replication Lost"
+fi
+
+sleep 2
+done
+}
+
+# ================= ENTRY =================
+banner
+
+case "$1" in
+watch)
+get_nodes
+watch_mode
+;;
+*)
+echo "Usage:"
+echo "  pgswitch watch     # live monitor"
+;;
+esac
