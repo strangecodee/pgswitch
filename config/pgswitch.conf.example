@@ -1,0 +1,26 @@
+# pgSwitch Configuration Template
+# Copy this file to config/pgswitch.conf and customize for your environment.
+# Environment variables with the same names override values in this file.
+
+# Network / Cluster Nodes
+LOCAL_NODE=127.0.0.1
+PEER_NODE=127.0.0.1
+
+# PostgreSQL Connection Settings
+PG_VERSION=16
+PG_PORT=5432
+PEER_PORT=5432
+PG_USER=postgres
+PG_DB=postgres
+PG_PASSWORD=
+
+# Replication Credentials
+REPL_USER=replicator
+REPL_PASS=replicator_pass
+
+# Failover & Monitoring Settings
+AUTO_FAILOVER=false
+FAILOVER_THRESHOLD_SEC=6
+WATCH_INTERVAL_SEC=2
+PGSWITCH_NON_INTERACTIVE=false
+

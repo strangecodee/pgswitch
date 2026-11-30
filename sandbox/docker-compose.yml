@@ -1,0 +1,150 @@
+services:
+  pg-primary:
+    image: postgres:16
+    container_name: pgswitch-primary
+    hostname: pg-primary
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
+      POSTGRES_DB: ${PG_DB:-postgres}
+      REPL_USER: ${REPL_USER:-replicator}
+      REPL_PASS: ${REPL_PASS:-replicator_pass}
+      LOCAL_NODE: pg-primary
+      PEER_NODE: pg-standby
+      PG_PORT: "5432"
+      PEER_PORT: "5432"
+      PG_USER: ${PG_USER:-postgres}
+      PG_DB: ${PG_DB:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      PGSWITCH_NON_INTERACTIVE: "true"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - mkdir -p /wal_archive && chown -R postgres:postgres /wal_archive && exec docker-entrypoint.sh "$$@"
+      - --
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - hot_standby=on
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=cp %p /wal_archive/%f
+      - -c
+      - listen_addresses=*
+    volumes:
+      - pg_primary_data:/var/lib/postgresql/data
+      - wal_archive:/wal_archive
+      - ./init-primary.sh:/docker-entrypoint-initdb.d/init-primary.sh:ro
+      - ..:/opt/pgswitch
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-postgres} -d ${PG_DB:-postgres}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pgswitch-net
+
+  pg-standby:
+    image: postgres:16
+    container_name: pgswitch-standby
+    hostname: pg-standby
+    restart: unless-stopped
+    depends_on:
+      pg-primary:
+        condition: service_healthy
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: ${PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-postgres}
+      POSTGRES_DB: ${PG_DB:-postgres}
+      PGPRIMARY_HOST: pg-primary
+      PGPRIMARY_PORT: "5432"
+      REPL_USER: ${REPL_USER:-replicator}
+      REPL_PASS: ${REPL_PASS:-replicator_pass}
+      LOCAL_NODE: pg-standby
+      PEER_NODE: pg-primary
+      PG_PORT: "5432"
+      PEER_PORT: "5432"
+      PG_USER: ${PG_USER:-postgres}
+      PG_DB: ${PG_DB:-postgres}
+      PG_PASSWORD: ${PG_PASSWORD:-postgres}
+      PGSWITCH_NON_INTERACTIVE: "true"
+    entrypoint: ["/bin/bash", "/usr/local/bin/init-standby.sh"]
+    volumes:
+      - pg_standby_data:/var/lib/postgresql/data
+      - wal_archive:/wal_archive
+      - ./init-standby.sh:/usr/local/bin/init-standby.sh:ro
+      - ..:/opt/pgswitch
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-postgres} -d ${PG_DB:-postgres}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - pgswitch-net
+
+  mysql-prod:
+    image: mysql:8.0
+    container_name: pgswitch-mysql
+    hostname: mysql-prod
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-mysqlpass}
+      MYSQL_DATABASE: orders_db
+    command:
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --server-id=1
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init-mysql.sql:/docker-entrypoint-initdb.d/init-mysql.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-mysqlpass}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - pgswitch-net
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: pgswitch-minio
+    hostname: minio
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - pgswitch-net
+
+volumes:
+  pg_primary_data:
+  pg_standby_data:
+  wal_archive:
+  mysql_data:
+  minio_data:
+
+networks:
+  pgswitch-net:
+    driver: bridge

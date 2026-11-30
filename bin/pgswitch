@@ -1,16 +1,73 @@
 #!/bin/bash
 set -e
 
-BASE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SCRIPT_PATH="$(readlink -f "$0")"
+BASE_DIR="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 
 CONFIG_FILE="$BASE_DIR/config/pgswitch.conf"
+CONFIG_EXAMPLE="$BASE_DIR/config/pgswitch.conf.example"
 LOG_DIR="$BASE_DIR/logs"
 LOG_FILE="$LOG_DIR/pgswitch.log"
 
 mkdir -p "$LOG_DIR"
 
-# ================= LOAD CONFIG =================
-[ -f "$CONFIG_FILE" ] && source "$CONFIG_FILE"
+# ================= LOAD CONFIG (ENV OVERRIDES FILE) =================
+load_config() {
+    local _env_local_node="${LOCAL_NODE:-}"
+    local _env_peer_node="${PEER_NODE:-}"
+    local _env_pg_version="${PG_VERSION:-}"
+    local _env_pg_port="${PG_PORT:-}"
+    local _env_peer_port="${PEER_PORT:-}"
+    local _env_pg_user="${PG_USER:-}"
+    local _env_pg_db="${PG_DB:-}"
+    local _env_pg_password="${PG_PASSWORD:-}"
+    local _env_repl_user="${REPL_USER:-}"
+    local _env_repl_pass="${REPL_PASS:-}"
+    local _env_auto_failover="${AUTO_FAILOVER:-}"
+    local _env_failover_threshold="${FAILOVER_THRESHOLD_SEC:-}"
+    local _env_watch_interval="${WATCH_INTERVAL_SEC:-}"
+    local _env_non_interactive="${PGSWITCH_NON_INTERACTIVE:-}"
+
+    if [ -f "$CONFIG_FILE" ]; then
+        # shellcheck disable=SC1090
+        source "$CONFIG_FILE"
+    elif [ -f "$CONFIG_EXAMPLE" ]; then
+        # shellcheck disable=SC1090
+        source "$CONFIG_EXAMPLE"
+    fi
+
+    [ -n "$_env_local_node" ] && LOCAL_NODE="$_env_local_node"
+    [ -n "$_env_peer_node" ] && PEER_NODE="$_env_peer_node"
+    [ -n "$_env_pg_version" ] && PG_VERSION="$_env_pg_version"
+    [ -n "$_env_pg_port" ] && PG_PORT="$_env_pg_port"
+    [ -n "$_env_peer_port" ] && PEER_PORT="$_env_peer_port"
+    [ -n "$_env_pg_password" ] && PG_PASSWORD="$_env_pg_password"
+    [ -n "$_env_pg_user" ] && PG_USER="$_env_pg_user"
+    [ -n "$_env_pg_db" ] && PG_DB="$_env_pg_db"
+    [ -n "$_env_repl_user" ] && REPL_USER="$_env_repl_user"
+    [ -n "$_env_repl_pass" ] && REPL_PASS="$_env_repl_pass"
+    [ -n "$_env_auto_failover" ] && AUTO_FAILOVER="$_env_auto_failover"
+    [ -n "$_env_failover_threshold" ] && FAILOVER_THRESHOLD_SEC="$_env_failover_threshold"
+    [ -n "$_env_watch_interval" ] && WATCH_INTERVAL_SEC="$_env_watch_interval"
+    [ -n "$_env_non_interactive" ] && PGSWITCH_NON_INTERACTIVE="$_env_non_interactive"
+
+    LOCAL_NODE="${LOCAL_NODE:-127.0.0.1}"
+    PEER_NODE="${PEER_NODE:-127.0.0.1}"
+    PG_VERSION="${PG_VERSION:-16}"
+    PG_PORT="${PG_PORT:-5432}"
+    PEER_PORT="${PEER_PORT:-$PG_PORT}"
+    PG_USER="${PG_USER:-postgres}"
+    PG_DB="${PG_DB:-postgres}"
+    PG_PASSWORD="${PG_PASSWORD:-}"
+    REPL_USER="${REPL_USER:-replicator}"
+    REPL_PASS="${REPL_PASS:-replicator_pass}"
+    AUTO_FAILOVER="${AUTO_FAILOVER:-false}"
+    FAILOVER_THRESHOLD_SEC="${FAILOVER_THRESHOLD_SEC:-6}"
+    WATCH_INTERVAL_SEC="${WATCH_INTERVAL_SEC:-2}"
+    PGSWITCH_NON_INTERACTIVE="${PGSWITCH_NON_INTERACTIVE:-false}"
+}
+
+load_config
 
 # ================= COLORS =================
 GREEN="\033[32m"
@@ -24,131 +81,454 @@ GREEN_DOT="${GREEN}🟢${RESET}"
 YELLOW_DOT="${YELLOW}🟡${RESET}"
 RED_DOT="${RED}🔴${RESET}"
 
+# ================= RUNTIME FLAGS =================
+JSON_MODE=false
+FORCE_PROMOTE=false
+NON_INTERACTIVE="$PGSWITCH_NON_INTERACTIVE"
+
 # ================= LOGGING =================
-log(){
-echo "$(date '+%F %T') [$1] $2" >> "$LOG_FILE"
+log() {
+    echo "$(date '+%F %T') [$1] $2" >> "$LOG_FILE"
+}
+
+now_ms() {
+    local ts
+    ts=$(date +%s%3N 2>/dev/null || true)
+    if [[ "$ts" =~ ^[0-9]+$ ]]; then
+        echo "$ts"
+    else
+        echo $(( $(date +%s) * 1000 ))
+    fi
 }
 
 # ================= ALERT =================
-alert_sound(){
-paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || printf '\a'
+alert_sound() {
+    paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga 2>/dev/null || printf '\a'
 }
 
-flash_alert(){
-for i in {1..2}; do
-echo -e "${RED}${BOLD}\033[5mCRITICAL DATABASE ALERT${RESET}"
-sleep .4
-clear
-done
+flash_alert() {
+    local i
+    for i in 1 2; do
+        echo -e "${RED}${BOLD}\033[5mCRITICAL DATABASE ALERT${RESET}"
+        sleep 0.4
+        clear
+    done
 }
 
-alert(){
-flash_alert
-alert_sound
-echo -e "${RED}ALERT: $1${RESET}"
-log ERROR "$1"
+alert() {
+    log ERROR "$1"
+    if [ "$JSON_MODE" = true ]; then
+        return 0
+    fi
+    flash_alert
+    alert_sound
+    echo -e "${RED}ALERT: $1${RESET}"
 }
 
 # ================= UI =================
-banner(){
-clear
-echo "pgSwitch • PostgreSQL HA Manager"
-echo "────────────────────────────────────────"
+banner() {
+    [ "$JSON_MODE" = true ] && return 0
+    clear
+    echo "pgSwitch • PostgreSQL HA & Failover Engine"
+    echo "────────────────────────────────────────"
 }
 
-divider(){
-echo "────────────────────────────────────────"
+divider() {
+    [ "$JSON_MODE" = true ] && return 0
+    echo "────────────────────────────────────────"
+}
+
+# ================= DATABASE HELPERS =================
+run_psql_on() {
+    local host="$1"
+    local port="$2"
+    local sql="$3"
+    local out=""
+
+    if [ -n "$PG_PASSWORD" ]; then
+        out=$(PGPASSWORD="$PG_PASSWORD" psql -h "$host" -p "$port" -U "$PG_USER" -d "$PG_DB" -tAc "$sql" 2>/dev/null || true)
+    else
+        out=$(psql -h "$host" -p "$port" -U "$PG_USER" -d "$PG_DB" -tAc "$sql" 2>/dev/null || true)
+        if [ -z "$out" ] && { [ "$host" = "127.0.0.1" ] || [ "$host" = "localhost" ]; }; then
+            out=$(sudo -n -u postgres psql -p "$port" -d "$PG_DB" -tAc "$sql" 2>/dev/null || true)
+        fi
+    fi
+
+    echo "$out"
+}
+
+check_node_reachable() {
+    local host="$1"
+    local port="$2"
+
+    if command -v pg_isready >/dev/null 2>&1; then
+        pg_isready -h "$host" -p "$port" -U "$PG_USER" -t 2 >/dev/null 2>&1 && return 0
+    fi
+
+    if timeout 2 bash -c "exec 3<>/dev/tcp/${host}/${port}" 2>/dev/null; then
+        exec 3>&- 3<&- 2>/dev/null || true
+        return 0
+    fi
+
+    local probe
+    probe=$(run_psql_on "$host" "$port" "SELECT 1;")
+    [ "$probe" = "1" ] && return 0
+
+    return 1
+}
+
+get_service_status() {
+    local host="$1"
+    local port="$2"
+    local status=""
+
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        status=$(systemctl is-active postgresql 2>/dev/null || true)
+        echo "${status:-unknown}"
+        return 0
+    fi
+
+    if check_node_reachable "$host" "$port"; then
+        echo "active"
+    else
+        echo "inactive"
+    fi
+}
+
+get_node_role() {
+    local host="$1"
+    local port="$2"
+    local in_rec
+
+    in_rec=$(run_psql_on "$host" "$port" "SELECT pg_is_in_recovery();")
+    case "$in_rec" in
+        t|true) echo "SECONDARY" ;;
+        f|false) echo "PRIMARY" ;;
+        *) echo "UNKNOWN" ;;
+    esac
 }
 
 # ================= CONFIG INPUT =================
-get_nodes(){
+get_nodes() {
+    THIS_IP="$LOCAL_NODE"
+    OTHER_IP="$PEER_NODE"
 
-echo ""
-echo "Cluster Configuration"
-divider
-echo "Press ENTER to keep default"
+    if [ "$NON_INTERACTIVE" = "true" ] || [ ! -t 0 ]; then
+        log INFO "Using non-interactive nodes $THIS_IP:$PG_PORT <-> $OTHER_IP:$PEER_PORT"
+        return 0
+    fi
 
-read -p "Local Node [$LOCAL_NODE]: " L
-read -p "Peer Node  [$PEER_NODE]: " P
+    echo ""
+    echo "Cluster Configuration"
+    divider
+    echo "Press ENTER to keep default"
 
-THIS_IP=${L:-$LOCAL_NODE}
-OTHER_IP=${P:-$PEER_NODE}
+    read -r -p "Local Node [$LOCAL_NODE]: " L
+    read -r -p "Peer Node  [$PEER_NODE]: " P
 
-log INFO "Using nodes $THIS_IP <-> $OTHER_IP"
+    THIS_IP=${L:-$LOCAL_NODE}
+    OTHER_IP=${P:-$PEER_NODE}
+
+    log INFO "Using nodes $THIS_IP:$PG_PORT <-> $OTHER_IP:$PEER_PORT"
 }
 
 # ================= TOPOLOGY =================
-topology(){
+topology() {
+    local role="$1"
+    local repl_state="$2"
+    local peer_up="$3"
+    local primary_ip=""
+    local standby_ip=""
+    local primary_dot="$GREEN_DOT"
+    local standby_dot="$RED_DOT"
 
-STATE=$1
+    if [ "$role" = "PRIMARY" ]; then
+        primary_ip="$THIS_IP"
+        standby_ip="$OTHER_IP"
+        primary_dot="$GREEN_DOT"
+        if [ "$peer_up" = "true" ]; then
+            standby_dot="$GREEN_DOT"
+        else
+            standby_dot="$RED_DOT"
+        fi
+    elif [ "$role" = "SECONDARY" ]; then
+        primary_ip="$OTHER_IP"
+        standby_ip="$THIS_IP"
+        if [ "$peer_up" = "true" ]; then
+            primary_dot="$GREEN_DOT"
+        else
+            primary_dot="$RED_DOT"
+        fi
+        case "$repl_state" in
+            streaming) standby_dot="$GREEN_DOT" ;;
+            *) standby_dot="$RED_DOT" ;;
+        esac
+    else
+        primary_ip="$OTHER_IP"
+        standby_ip="$THIS_IP"
+        primary_dot="$YELLOW_DOT"
+        standby_dot="$RED_DOT"
+    fi
 
-case "$STATE" in
-streaming) DOT=$GREEN_DOT ;;
-*) DOT=$RED_DOT ;;
-esac
+    echo ""
+    echo "Cluster Topology"
+    divider
+    printf " PRIMARY %b────────────%b STANDBY\n" "$primary_dot" "$standby_dot"
+    printf " %-19s %-19s\n" "$primary_ip" "$standby_ip"
+}
 
-echo ""
-echo "Cluster Topology"
-divider
-printf " PRIMARY %b────────────%b STANDBY\n" \
-"$GREEN_DOT" "$DOT"
-printf " %-15s %-15s\n" "$OTHER_IP" "$THIS_IP"
+# ================= PROMOTE / FAILOVER =================
+emit_promote_json() {
+    local status="$1"
+    local reason="$2"
+    local rto_ms="$3"
+    local rto_sec="$4"
+    local role="$5"
+    local in_recovery="$6"
+    local ts
+    ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+
+    printf '{"event":"promote","status":"%s","reason":"%s","node":"%s","port":%s,"peer":"%s","peer_port":%s,"role":"%s","in_recovery":%s,"rto_ms":%s,"rto_sec":%s,"forced":%s,"timestamp":"%s"}\n' \
+        "$status" "$reason" "$THIS_IP" "$PG_PORT" "$OTHER_IP" "$PEER_PORT" "$role" "$in_recovery" "$rto_ms" "$rto_sec" "$FORCE_PROMOTE" "$ts"
+}
+
+promote_node() {
+    THIS_IP="${THIS_IP:-$LOCAL_NODE}"
+    OTHER_IP="${OTHER_IP:-$PEER_NODE}"
+
+    log INFO "Promote requested on $THIS_IP:$PG_PORT (peer=$OTHER_IP:$PEER_PORT, force=$FORCE_PROMOTE)"
+
+    local current_role
+    current_role=$(get_node_role "$THIS_IP" "$PG_PORT")
+
+    if [ "$current_role" = "UNKNOWN" ]; then
+        log ERROR "Local PostgreSQL node $THIS_IP:$PG_PORT is unreachable"
+        if [ "$JSON_MODE" = true ]; then
+            emit_promote_json "failed" "local_node_unreachable" 0 0 "UNKNOWN" "null"
+        else
+            echo -e "${RED}ERROR: Local PostgreSQL node $THIS_IP:$PG_PORT is unreachable.${RESET}"
+        fi
+        return 1
+    fi
+
+    if [ "$current_role" = "PRIMARY" ]; then
+        log WARN "Node $THIS_IP:$PG_PORT is already PRIMARY"
+        if [ "$JSON_MODE" = true ]; then
+            emit_promote_json "noop" "already_primary" 0 0 "PRIMARY" "false"
+        else
+            echo -e "${YELLOW}Node $THIS_IP:$PG_PORT is already PRIMARY.${RESET}"
+        fi
+        return 0
+    fi
+
+    # Split-brain guard: verify peer/primary is genuinely unreachable unless --force is set
+    if [ "$FORCE_PROMOTE" != true ]; then
+        if check_node_reachable "$OTHER_IP" "$PEER_PORT"; then
+            log ERROR "Split-brain guard: peer $OTHER_IP:$PEER_PORT is still reachable. Aborting promote."
+            if [ "$JSON_MODE" = true ]; then
+                emit_promote_json "aborted" "peer_still_reachable" 0 0 "$current_role" "true"
+            else
+                echo -e "${RED}ABORTED: Peer node $OTHER_IP:$PEER_PORT is still reachable (split-brain guard). Use --force to override.${RESET}"
+            fi
+            return 1
+        fi
+    else
+        log WARN "Force promote enabled; bypassing split-brain check for $OTHER_IP:$PEER_PORT"
+    fi
+
+    local start_ms end_ms rto_ms rto_sec promote_res in_rec elapsed_checks
+    start_ms=$(now_ms)
+
+    promote_res=$(run_psql_on "$THIS_IP" "$PG_PORT" "SELECT pg_promote();")
+    if [ "$promote_res" != "t" ] && [ "$promote_res" != "true" ]; then
+        log ERROR "pg_promote() failed on $THIS_IP:$PG_PORT (result='$promote_res')"
+        if [ "$JSON_MODE" = true ]; then
+            emit_promote_json "failed" "pg_promote_failed" 0 0 "$current_role" "true"
+        else
+            echo -e "${RED}ERROR: pg_promote() failed on $THIS_IP:$PG_PORT.${RESET}"
+        fi
+        return 1
+    fi
+
+    # Wait for pg_is_in_recovery() to flip from t to f (max 30s)
+    in_rec="t"
+    elapsed_checks=0
+    while [ "$elapsed_checks" -lt 300 ]; do
+        in_rec=$(run_psql_on "$THIS_IP" "$PG_PORT" "SELECT pg_is_in_recovery();")
+        if [ "$in_rec" = "f" ] || [ "$in_rec" = "false" ]; then
+            break
+        fi
+        sleep 0.1
+        elapsed_checks=$((elapsed_checks + 1))
+    done
+
+    end_ms=$(now_ms)
+    rto_ms=$((end_ms - start_ms))
+    [ "$rto_ms" -lt 0 ] && rto_ms=0
+    rto_sec=$(awk "BEGIN {printf \"%.3f\", $rto_ms / 1000}")
+
+    if [ "$in_rec" = "f" ] || [ "$in_rec" = "false" ]; then
+        log INFO "Promotion succeeded on $THIS_IP:$PG_PORT (Actual RTO: ${rto_ms}ms / ${rto_sec}s)"
+        if [ "$JSON_MODE" = true ]; then
+            emit_promote_json "success" "promoted" "$rto_ms" "$rto_sec" "PRIMARY" "false"
+        else
+            echo -e "${GREEN}${BOLD}PROMOTION SUCCESSFUL${RESET}"
+            echo "Node $THIS_IP:$PG_PORT is now PRIMARY"
+            echo "Actual RTO: ${rto_ms}ms (${rto_sec}s)"
+        fi
+        return 0
+    else
+        log ERROR "Promotion timed out waiting for pg_is_in_recovery() to become false (${rto_ms}ms)"
+        if [ "$JSON_MODE" = true ]; then
+            emit_promote_json "failed" "recovery_exit_timeout" "$rto_ms" "$rto_sec" "$current_role" "true"
+        else
+            echo -e "${RED}ERROR: Promotion timed out after ${rto_sec}s; node still in recovery.${RESET}"
+        fi
+        return 1
+    fi
 }
 
 # ================= WATCH MODE =================
-watch_mode(){
+watch_mode() {
+    log INFO "Monitor started (auto_failover=$AUTO_FAILOVER, threshold=${FAILOVER_THRESHOLD_SEC}s)"
 
-log INFO "Monitor started"
+    local peer_down_since=""
+    local down_elapsed=0
 
-while true; do
-banner
+    while true; do
+        banner
 
-SERVICE=$(systemctl is-active postgresql)
+        local service role repl lag peer_up
+        service=$(get_service_status "$THIS_IP" "$PG_PORT")
+        role=$(get_node_role "$THIS_IP" "$PG_PORT")
+        repl=$(run_psql_on "$THIS_IP" "$PG_PORT" "SELECT status FROM pg_stat_wal_receiver LIMIT 1;")
+        lag=$(run_psql_on "$THIS_IP" "$PG_PORT" "SELECT COALESCE(EXTRACT(EPOCH FROM now()-pg_last_xact_replay_timestamp())::int,0);")
 
-ROLE=$(sudo -u postgres psql -tAc \
-"SELECT CASE WHEN pg_is_in_recovery()
-THEN 'SECONDARY' ELSE 'PRIMARY' END;" 2>/dev/null)
+        [ -z "$repl" ] && repl="DOWN"
+        [ -z "$lag" ] && lag="0"
 
-REPL=$(sudo -u postgres psql -tAc \
-"SELECT status FROM pg_stat_wal_receiver;" 2>/dev/null)
+        if check_node_reachable "$OTHER_IP" "$PEER_PORT"; then
+            peer_up="true"
+            peer_down_since=""
+            down_elapsed=0
+        else
+            peer_up="false"
+            if [ -z "$peer_down_since" ]; then
+                peer_down_since=$(date +%s)
+            fi
+            down_elapsed=$(( $(date +%s) - peer_down_since ))
+        fi
 
-LAG=$(sudo -u postgres psql -tAc \
-"SELECT COALESCE(EXTRACT(EPOCH FROM now()-pg_last_xact_replay_timestamp())::int,0);" 2>/dev/null)
+        topology "$role" "$repl" "$peer_up"
 
-[ -z "$REPL" ] && REPL="DOWN"
+        echo ""
+        echo "Cluster Status"
+        divider
+        printf "%-18s %s\n" "Role" "$role"
+        printf "%-18s %s\n" "Service" "$service"
+        printf "%-18s %s\n" "Replication" "$repl"
+        printf "%-18s %ss\n" "Lag" "$lag"
+        printf "%-18s %s\n" "Peer Reachable" "$peer_up"
+        printf "%-18s %s\n" "Auto-Failover" "$AUTO_FAILOVER"
 
-topology "$REPL"
+        if [ "$peer_up" = "false" ] && [ "$role" = "SECONDARY" ]; then
+            printf "%-18s %ss / %ss\n" "Peer Down For" "$down_elapsed" "$FAILOVER_THRESHOLD_SEC"
+        fi
 
-echo ""
-echo "Cluster Status"
-divider
-printf "%-15s %s\n" "Role" "$ROLE"
-printf "%-15s %s\n" "Service" "$SERVICE"
-printf "%-15s %s\n" "Replication" "$REPL"
-printf "%-15s %ss\n" "Lag" "$LAG"
+        if [ "$service" != "active" ]; then
+            alert "PostgreSQL DOWN on $THIS_IP:$PG_PORT"
+        fi
 
-if [ "$SERVICE" != "active" ]; then
-alert "PostgreSQL DOWN"
-fi
+        if [ "$repl" != "streaming" ] && [ "$role" = "SECONDARY" ]; then
+            alert "Replication Lost on $THIS_IP:$PG_PORT"
+        fi
 
-if [[ "$REPL" != "streaming" && "$ROLE" == "SECONDARY" ]]; then
-alert "Replication Lost"
-fi
+        if [ "$AUTO_FAILOVER" = "true" ] && [ "$role" = "SECONDARY" ] && [ "$peer_up" = "false" ] && [ "$down_elapsed" -ge "$FAILOVER_THRESHOLD_SEC" ]; then
+            echo ""
+            echo -e "${YELLOW}${BOLD}Primary unreachable for ${down_elapsed}s (>= ${FAILOVER_THRESHOLD_SEC}s). Triggering auto-failover...${RESET}"
+            log WARN "Auto-failover triggered after ${down_elapsed}s of peer unreachability"
+            if promote_node; then
+                peer_down_since=""
+                down_elapsed=0
+            fi
+            sleep 2
+        fi
 
-sleep 2
-done
+        sleep "$WATCH_INTERVAL_SEC"
+    done
+}
+
+# ================= USAGE =================
+usage() {
+    echo "Usage:"
+    echo "  pgswitch watch [--auto-failover] [--non-interactive]"
+    echo "  pgswitch promote [--force] [--json] [--non-interactive]"
+    echo ""
+    echo "Commands:"
+    echo "  watch     Live cluster monitor with optional automatic failover"
+    echo "  promote   Promote standby node to primary and report Actual RTO"
+    echo ""
+    echo "Options:"
+    echo "  --auto-failover    Enable automatic promotion when primary is unreachable > FAILOVER_THRESHOLD_SEC"
+    echo "  --force            Bypass split-brain guard during promote"
+    echo "  --json             Output structured single-line JSON summary (for promote)"
+    echo "  --non-interactive  Skip interactive node prompts (use config/env values)"
 }
 
 # ================= ENTRY =================
-banner
+COMMAND="${1:-}"
+[ $# -gt 0 ] && shift
 
-case "$1" in
-watch)
-get_nodes
-watch_mode
-;;
-*)
-echo "Usage:"
-echo "  pgswitch watch     # live monitor"
-;;
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --auto-failover)
+            AUTO_FAILOVER="true"
+            ;;
+        --force)
+            FORCE_PROMOTE=true
+            ;;
+        --json)
+            JSON_MODE=true
+            ;;
+        --non-interactive)
+            NON_INTERACTIVE="true"
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+    shift
+done
+
+case "$COMMAND" in
+    watch)
+        banner
+        get_nodes
+        watch_mode
+        ;;
+    promote)
+        [ "$JSON_MODE" != true ] && banner
+        if [ "$NON_INTERACTIVE" != "true" ] && [ "$JSON_MODE" != true ] && [ -t 0 ]; then
+            get_nodes
+        else
+            THIS_IP="$LOCAL_NODE"
+            OTHER_IP="$PEER_NODE"
+        fi
+        promote_node
+        ;;
+    -h|--help|"")
+        banner
+        usage
+        ;;
+    *)
+        echo "Unknown command: $COMMAND" >&2
+        usage >&2
+        exit 1
+        ;;
 esac

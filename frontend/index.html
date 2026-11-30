@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>pgSwitch — Database Backup &amp; DR Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Libre+Baskerville:wght@400;700&family=Lora:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Libre Baskerville"', 'Georgia', 'serif'],
+            serif: ['Lora', 'Georgia', 'serif'],
+            mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            navy: 'var(--background)',
+            panel: 'var(--card)',
+            elevated: 'var(--muted)',
+            borderc: 'var(--border)',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --background: #f5f1e6;
+      --foreground: #4a3f35;
+      --card: #fffcf5;
+      --card-foreground: #4a3f35;
+      --popover: #fffcf5;
+      --popover-foreground: #4a3f35;
+      --primary: #a67c52;
+      --primary-foreground: #ffffff;
+      --secondary: #e2d8c3;
+      --secondary-foreground: #5c4d3f;
+      --muted: #ece5d8;
+      --muted-foreground: #7d6b56;
+      --accent: #d4c8aa;
+      --accent-foreground: #4a3f35;
+      --destructive: #b54a35;
+      --destructive-foreground: #ffffff;
+      --border: #dbd0ba;
+      --input: #dbd0ba;
+      --ring: #a67c52;
+      --sidebar: #ece5d8;
+      --sidebar-foreground: #4a3f35;
+      --sidebar-primary: #a67c52;
+      --sidebar-primary-foreground: #ffffff;
+      --sidebar-accent: #d4c8aa;
+      --sidebar-border: #dbd0ba;
+      --radius: 0.25rem;
+      --vp-shadow: 2px 3px 5px hsla(28, 13%, 20%, 0.12);
+    }
+    html.dark {
+      color-scheme: dark;
+      --background: #2d2621;
+      --foreground: #ece5d8;
+      --card: #3a322c;
+      --card-foreground: #ece5d8;
+      --popover: #3a322c;
+      --popover-foreground: #ece5d8;
+      --primary: #c0a080;
+      --primary-foreground: #2d2621;
+      --secondary: #4a4039;
+      --secondary-foreground: #ece5d8;
+      --muted: #312b26;
+      --muted-foreground: #c5bcac;
+      --accent: #59493e;
+      --accent-foreground: #ece5d8;
+      --destructive: #b54a35;
+      --destructive-foreground: #ffffff;
+      --border: #4a4039;
+      --input: #4a4039;
+      --ring: #c0a080;
+      --sidebar: #2d2621;
+      --sidebar-foreground: #ece5d8;
+      --sidebar-primary: #c0a080;
+      --sidebar-primary-foreground: #2d2621;
+      --sidebar-accent: #59493e;
+      --sidebar-border: #4a4039;
+      --vp-shadow: 2px 3px 6px rgba(0, 0, 0, 0.28);
+    }
+
+    html, body {
+      overflow-x: hidden;
+      background-color: var(--background);
+      color: var(--foreground);
+      font-family: "Libre Baskerville", Georgia, serif;
+    }
+    h1, h2, h3, .font-serif { font-family: "Lora", Georgia, serif; }
+    code, pre, .font-mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+
+    /* Vintage Paper Surface & Radius Rules */
+    .rounded-xl, .rounded-2xl { border-radius: var(--radius) !important; }
+    .rounded-lg { border-radius: var(--radius) !important; }
+    .bg-panel { background-color: var(--card) !important; box-shadow: var(--vp-shadow); }
+    aside#sidebar { background-color: var(--sidebar) !important; border-color: var(--sidebar-border) !important; box-shadow: none !important; }
+    header#hero-velaris { background-color: var(--card) !important; border-color: var(--border) !important; box-shadow: none !important; }
+
+    /* Vintage Paper Ink & Accent Mapping for Dynamic JS Markup */
+    .text-white, .text-slate-100, .text-slate-200 { color: var(--foreground) !important; }
+    .text-slate-300 { color: var(--secondary-foreground) !important; }
+    .text-slate-400, .text-slate-500 { color: var(--muted-foreground) !important; }
+    .text-sky-300, .text-sky-400, .text-blue-400, .text-indigo-300, .text-indigo-400 { color: var(--primary) !important; }
+
+    /* Light-mode semantic legibility */
+    html:not(.dark) .text-emerald-300, html:not(.dark) .text-emerald-400 { color: #2b6a48 !important; }
+    html:not(.dark) .text-amber-300, html:not(.dark) .text-amber-200\/90 { color: #8c5312 !important; }
+    html:not(.dark) .text-rose-300, html:not(.dark) .text-rose-400 { color: #b54a35 !important; }
+    html:not(.dark) .bg-blue-600 { background-color: var(--primary) !important; color: var(--primary-foreground) !important; }
+    html:not(.dark) .bg-blue-600:hover { background-color: #8d6e4c !important; }
+    html:not(.dark) .bg-blue-600\/15, html:not(.dark) .bg-blue-600\/20, html:not(.dark) .bg-sky-500\/15, html:not(.dark) .bg-indigo-500\/15 {
+      background-color: var(--accent) !important;
+      border-color: var(--primary) !important;
+    }
+    html:not(.dark) .bg-emerald-500\/15, html:not(.dark) .bg-emerald-600\/20 { background-color: #e4efe8 !important; border-color: #7ca88d !important; }
+    html:not(.dark) .bg-amber-500\/15, html:not(.dark) .bg-amber-600\/20, html:not(.dark) .bg-amber-600\/25, html:not(.dark) .bg-amber-950\/20 { background-color: #f6ebd4 !important; border-color: #c99d56 !important; }
+    html:not(.dark) .bg-rose-500\/15, html:not(.dark) .bg-rose-600\/20, html:not(.dark) .bg-rose-950\/30 { background-color: #f7e3df !important; border-color: #c97564 !important; }
+    html:not(.dark) .bg-slate-900\/85, html:not(.dark) .bg-slate-900, html:not(.dark) .bg-slate-800 { background-color: var(--muted) !important; color: var(--foreground) !important; }
+    html:not(.dark) .bg-navy\/80 { background-color: var(--muted) !important; }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--background); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--primary); }
+    .skeleton { background: linear-gradient(90deg, var(--muted) 25%, var(--secondary) 50%, var(--muted) 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+    .pg-panel {
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--vp-shadow);
+    }
+    .pg-input {
+      background-color: var(--card);
+      border: 1px solid var(--input);
+      border-radius: var(--radius);
+      color: var(--foreground);
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+      font-size: 0.8125rem;
+      line-height: 1.25rem;
+      transition: border-color 120ms ease, box-shadow 120ms ease;
+    }
+    .pg-input:focus {
+      outline: none;
+      border-color: var(--ring);
+      box-shadow: 0 0 0 2px rgba(166, 124, 82, 0.22);
+    }
+    .pg-btn-primary {
+      background-color: var(--primary);
+      color: var(--primary-foreground) !important;
+      border: 1px solid var(--primary);
+      border-radius: var(--radius);
+      font-weight: 600;
+      transition: opacity 120ms ease, filter 120ms ease;
+    }
+    .pg-btn-primary:hover:not(:disabled) { filter: brightness(0.92); }
+    .pg-btn-secondary {
+      background-color: var(--secondary);
+      color: var(--secondary-foreground) !important;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-weight: 600;
+      transition: background-color 120ms ease;
+    }
+    .pg-btn-secondary:hover:not(:disabled) { background-color: var(--accent); }
+    .pg-btn-neutral {
+      background-color: var(--muted);
+      color: var(--foreground) !important;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      font-weight: 500;
+      transition: background-color 120ms ease;
+    }
+    .pg-btn-neutral:hover:not(:disabled) { background-color: var(--accent); }
+  </style>
+</head>
+<body class="bg-navy text-slate-100 text-sm min-h-screen font-sans antialiased flex">
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebar-backdrop" onclick="toggleMobileSidebar(false)" class="hidden fixed inset-0 z-30 bg-black/70 lg:hidden"></div>
+
+  <!-- Sidebar Navigation -->
+  <aside id="sidebar" class="fixed inset-y-0 left-0 z-40 w-60 bg-panel border-r border-borderc flex flex-col transform -translate-x-full lg:translate-x-0 lg:static transition-transform duration-200 shrink-0">
+    <div class="px-4 py-4 border-b border-borderc flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="h-9 w-9 rounded-lg bg-blue-600/15 border border-blue-500/35 flex items-center justify-center text-sky-400">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+            <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+            <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="text-sm font-bold tracking-tight text-white">pgSwitch</div>
+          <div class="text-xs text-sky-400/85 font-medium">Enterprise DR Plane</div>
+        </div>
+      </div>
+      <button onclick="toggleMobileSidebar(false)" class="lg:hidden text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-elevated" aria-label="Close navigation">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto text-sm" id="sidebar-nav"></nav>
+
+    <div class="p-4 border-t border-borderc text-xs text-slate-400 space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="font-medium text-slate-300">Sandbox Cluster</span>
+        <span id="sidebar-health-dot" class="inline-flex items-center gap-1.5 text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-slate-500"></span> Checking
+        </span>
+      </div>
+      <div class="text-xs text-slate-500">PG16 HA • MySQL 8 • MinIO S3</div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 min-w-0 flex flex-col">
+
+    <!-- Top Operational Bar -->
+    <header id="hero-velaris" class="border-b border-borderc bg-panel">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-7 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <button onclick="toggleMobileSidebar(true)" class="lg:hidden p-1.5 rounded-md bg-elevated border border-borderc text-slate-300 hover:text-white shrink-0" aria-label="Open navigation">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 text-xs text-slate-500">
+              <span>pgSwitch</span>
+              <span>/</span>
+              <span id="page-breadcrumb" class="text-slate-300 font-medium">Overview</span>
+            </div>
+            <div class="flex items-center gap-2.5 flex-wrap mt-0.5">
+              <h1 id="page-title" class="text-[22px] font-semibold tracking-tight text-white leading-tight">Overview</h1>
+              <span id="system-health-pill" class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-elevated text-slate-300 border border-borderc">
+                <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> Checking...
+              </span>
+            </div>
+            <p id="page-subtitle" class="text-xs text-slate-400 mt-0.5">Database Backup &amp; Recovery Control Center</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <span id="minio-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-elevated text-slate-300 border border-borderc">
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> MinIO S3: Checking...
+          </span>
+          <button id="btn-auto-policy" onclick="toggleAutoPolicy()" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-elevated hover:bg-[#1C232E] text-slate-300 border border-borderc transition">
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> Auto-Backup: OFF
+          </button>
+          <button id="btn-theme-toggle" onclick="toggleTheme()" class="pg-btn-neutral inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs" title="Switch Vintage Paper Light / Dark mode">
+            <span id="theme-toggle-label">Dark Mode</span>
+          </button>
+          <button onclick="refreshAll(true)" class="pg-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6"/><path stroke-linecap="round" stroke-linejoin="round" d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+      <!-- Error Banner -->
+      <div id="error-banner" class="hidden rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 flex items-center justify-between gap-3">
+        <span id="error-banner-text">Unable to reach backend API.</span>
+        <button onclick="refreshAll(true)" class="px-2.5 py-1 rounded bg-rose-600/30 hover:bg-rose-600/50 text-rose-100 font-medium">Retry</button>
+      </div>
+
+      <!-- Toast Notification -->
+      <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl border shadow-2xl text-sm font-medium"></div>
+
+      <!-- ================= PAGE: OVERVIEW ================= -->
+      <section data-section="overview" class="rounded-lg border border-borderc bg-panel grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-borderc" id="kpi-grid">
+        <div class="px-5 py-4" title="Total discovered PostgreSQL and MySQL database clusters">
+          <div class="text-xs font-medium text-slate-400">Total Databases</div>
+          <div id="kpi-total-dbs" class="mt-1.5 text-2xl font-semibold tabular-nums text-white leading-none">--</div>
+          <div id="kpi-total-dbs-sub" class="mt-1.5 text-xs text-slate-500 truncate">Protected instances</div>
+        </div>
+        <div class="px-5 py-4" title="Databases reporting healthy primary/standby or binlog status">
+          <div class="text-xs font-medium text-slate-400">Healthy Databases</div>
+          <div id="kpi-healthy-dbs" class="mt-1.5 text-2xl font-semibold tabular-nums text-emerald-400 leading-none">--</div>
+          <div id="kpi-healthy-dbs-sub" class="mt-1.5 text-xs text-slate-500 truncate">Active &amp; reachable</div>
+        </div>
+        <div class="px-5 py-4" title="Backups validated by automated sandbox restore and SHA-256 checksum">
+          <div class="text-xs font-medium text-slate-400">Verified Backups</div>
+          <div id="kpi-verified-bkps" class="mt-1.5 text-2xl font-semibold tabular-nums text-slate-100 leading-none">--</div>
+          <div id="kpi-verified-bkps-sub" class="mt-1.5 text-xs text-slate-500 truncate">Verified of total</div>
+        </div>
+        <div class="px-5 py-4" title="Average readiness score across verified backup, age, SHA-256 integrity, storage, and restore history">
+          <div class="text-xs font-medium text-slate-400">Recovery Readiness</div>
+          <div id="kpi-readiness" class="mt-1.5 text-2xl font-semibold tabular-nums text-blue-400 leading-none">--%</div>
+          <div id="kpi-readiness-sub" class="mt-1.5 text-xs text-slate-500 truncate">Backend DR score</div>
+        </div>
+      </section>
+
+      <section data-section="overview" class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-[15px] font-semibold text-slate-100">Database Status</h2>
+          <a href="#databases" onclick="setSection('databases'); return false;" class="text-xs font-medium text-sky-400 hover:text-sky-300 transition">Manage Databases →</a>
+        </div>
+        <div id="overview-db-cards" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="h-40 rounded-xl border border-borderc skeleton"></div>
+          <div class="h-40 rounded-xl border border-borderc skeleton"></div>
+        </div>
+      </section>
+
+      <section data-section="overview" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="lg:col-span-2 rounded-xl border border-borderc bg-panel p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2"/></svg>
+              <h2 class="text-[15px] font-semibold text-slate-100">Recent Activity</h2>
+            </div>
+            <a href="#audit" onclick="setSection('audit'); return false;" class="text-xs font-medium text-sky-400 hover:text-sky-300 transition">View All →</a>
+          </div>
+          <div id="overview-recent-activity" class="divide-y divide-borderc/60 text-[13px]">
+            <div class="py-4 text-slate-500">Loading recent activity...</div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-borderc bg-panel p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4"/></svg>
+              <h2 class="text-[15px] font-semibold text-slate-100">DR Readiness Summary</h2>
+            </div>
+            <a href="#recovery" onclick="setSection('recovery'); return false;" class="text-xs font-medium text-sky-400 hover:text-sky-300 transition">Recovery →</a>
+          </div>
+          <div id="overview-dr-summary" class="space-y-2.5 text-[13px]">
+            <div class="py-4 text-slate-500">Loading readiness...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= PAGE: DATABASES ================= -->
+      <section data-section="databases" class="space-y-4">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-white">Database Inventory &amp; Health</h2>
+            <p class="text-xs text-slate-400">Live cluster nodes, replication lag, and direct backup triggers</p>
+          </div>
+        </div>
+        <div id="db-matrix" class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+          <div class="h-44 rounded-xl border border-borderc skeleton"></div>
+          <div class="h-44 rounded-xl border border-borderc skeleton"></div>
+        </div>
+      </section>
+
+      <!-- ================= PAGE: BACKUPS ================= -->
+      <section data-section="backups" class="rounded-xl border border-borderc bg-panel p-5 space-y-4">
+        <div class="flex items-center justify-between flex-wrap gap-3">
+          <div>
+            <h2 class="text-base font-semibold text-white">Backup Catalog &amp; Verification</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Logical &amp; PITR artifacts stored in MinIO S3 (<code class="text-slate-300">full-backups</code>)</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="triggerBackup('pg-cluster', 'COLD', 'auto', this)" class="pg-btn-neutral px-3 py-1.5 text-xs text-sky-300">+ PG Backup</button>
+            <button onclick="triggerBackup('pg-cluster', 'WARM', 'pitr', this)" class="pg-btn-neutral px-3 py-1.5 text-xs text-indigo-300">+ PG PITR Base</button>
+            <button onclick="triggerBackup('mysql-prod', 'COLD', 'auto', this)" class="pg-btn-neutral px-3 py-1.5 text-xs text-sky-300">+ MySQL Backup</button>
+            <button onclick="triggerBackup('mysql-prod', 'WARM', 'pitr', this)" class="pg-btn-neutral px-3 py-1.5 text-xs text-indigo-300">+ MySQL PITR</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5 text-xs">
+          <input id="bkp-search" oninput="renderBackupsTable()" type="text" placeholder="Search Backup ID or DB..." class="pg-input flex-1 min-w-[200px] px-3 py-2" />
+          <select id="bkp-filter-engine" onchange="renderBackupsTable()" class="pg-input px-3 py-2">
+            <option value="all">All Engines</option>
+            <option value="postgresql">PostgreSQL</option>
+            <option value="mysql">MySQL</option>
+          </select>
+          <select id="bkp-filter-type" onchange="renderBackupsTable()" class="pg-input px-3 py-2">
+            <option value="all">All Types</option>
+            <option value="pg_dump_logical">pg_dump_logical</option>
+            <option value="pg_basebackup">pg_basebackup</option>
+            <option value="mysqldump_gtid">mysqldump_gtid</option>
+            <option value="mysql_pitr_full">mysql_pitr_full</option>
+          </select>
+          <select id="bkp-filter-verified" onchange="renderBackupsTable()" class="pg-input px-3 py-2">
+            <option value="all">All Statuses</option>
+            <option value="verified">Verified Only</option>
+            <option value="unverified">Unverified Only</option>
+          </select>
+          <button onclick="clearBackupFilters()" class="pg-btn-neutral px-3 py-2 text-xs">Clear</button>
+        </div>
+        <div class="overflow-x-auto rounded-lg border border-borderc/60">
+          <table class="w-full text-left text-[13px]">
+            <thead class="text-xs text-slate-400 bg-elevated/60 border-b border-borderc uppercase tracking-wider">
+              <tr>
+                <th class="py-2.5 px-3 font-medium">Backup ID</th>
+                <th class="py-2.5 px-3 font-medium">Engine / Type</th>
+                <th class="py-2.5 px-3 font-medium">Coordinates</th>
+                <th class="py-2.5 px-3 font-medium">Size</th>
+                <th class="py-2.5 px-3 font-medium">SHA-256</th>
+                <th class="py-2.5 px-3 font-medium">Verification</th>
+                <th class="py-2.5 px-3 text-right font-medium">Action</th>
+              </tr>
+            </thead>
+            <tbody id="backups-table" class="divide-y divide-borderc/60"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ================= PAGE: RECOVERY (STRATEGY SELECTOR & ADVISOR) ================= -->
+      <section data-section="recovery" class="space-y-5">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch" id="recovery-modes-grid"></div>
+
+        <div class="rounded-xl border border-blue-500/30 bg-panel p-5 space-y-3">
+          <div>
+            <h2 class="text-base font-semibold text-white">Recovery Strategy Advisor</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Select your incident scenario and RTO SLA to jump to the recommended recovery workspace</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <select id="adv-db" class="pg-input px-3 py-2">
+              <option value="pg-cluster">PostgreSQL 16 HA</option>
+              <option value="mysql-prod">MySQL 8.0 Prod</option>
+            </select>
+            <select id="adv-incident" class="pg-input px-3 py-2">
+              <option value="primary_down">Primary Node Crash</option>
+              <option value="accidental_drop">Accidental DROP / Corruption</option>
+              <option value="region_outage">Full Region / Cold DR</option>
+              <option value="audit_clone">Compliance / Audit Clone</option>
+            </select>
+            <select id="adv-sla" class="pg-input px-3 py-2">
+              <option value="5">RTO SLA: &lt; 5s</option>
+              <option value="30" selected>RTO SLA: &lt; 30s</option>
+              <option value="300">RTO SLA: &lt; 5m</option>
+            </select>
+            <button onclick="runAdvisor()" class="pg-btn-primary px-4 py-2 text-xs">
+              Analyze &amp; Recommend
+            </button>
+          </div>
+          <div id="adv-result" class="hidden rounded-lg border border-blue-500/30 bg-elevated p-3.5 text-xs space-y-2"></div>
+        </div>
+      </section>
+
+      <!-- ================= PAGE: HOT FAILOVER ================= -->
+      <section data-section="hot" class="space-y-4">
+        <div id="hot-topology-panel" class="rounded-xl border border-borderc bg-panel p-4 space-y-4">
+          <div class="text-xs text-slate-400">Loading HA cluster topology...</div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+          <div class="rounded-xl border border-borderc bg-panel p-4 space-y-3 flex flex-col justify-between">
+            <div class="space-y-3">
+              <div>
+                <h2 class="text-base font-semibold text-white">Controlled HOT Failover &amp; Failback</h2>
+                <p class="text-xs text-slate-400">Fences the original primary before promoting the streaming standby. Preview preflight before executing.</p>
+              </div>
+              <label class="flex items-start gap-2 text-xs text-amber-200/90 bg-amber-950/20 border border-amber-500/30 rounded-lg p-2.5 cursor-pointer">
+                <input id="hot-allow-loss" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-elevated text-amber-500" />
+                <span><strong>Authorize potentially lossy failover</strong> (required only if replication lag exceeds threshold).</span>
+              </label>
+              <div id="hot-preflight-box" class="hidden rounded-lg border border-blue-500/30 bg-elevated p-3 text-xs space-y-1"></div>
+              <div id="hot-exec-log" class="rounded-lg bg-navy border border-borderc p-3 font-mono text-xs text-slate-400 max-h-40 overflow-y-auto space-y-1">
+                <div>Awaiting preflight or failover command...</div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-borderc">
+              <button id="btn-hot-preflight" onclick="previewHotPreflight(this)" class="pg-btn-secondary px-3.5 py-2 text-xs">
+                Preview Preflight (Dry-Run)
+              </button>
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="hot-rejoin-btn" onclick="confirmAction('Rejoin Old Primary', 'Safely rebuild/rewind the fenced primary and rejoin it as a read-only standby?', () => rejoinOldPrimary(document.getElementById('hot-rejoin-btn')))" class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border border-amber-500/40 transition">
+                  Rejoin Old Primary
+                </button>
+                <button id="btn-hot-execute" onclick="confirmAction('Execute HOT Failover', 'This will fence the active primary and promote the standby to writable PRIMARY.', () => executeHotFromPage(document.getElementById('btn-hot-execute')))" class="pg-btn-primary px-3.5 py-2 text-xs">
+                  Execute HOT Failover
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-xl border border-borderc bg-panel p-4 flex flex-col">
+            <div class="mb-3">
+              <h2 class="text-base font-semibold text-white">HA Failover &amp; Fencing Audit Trail</h2>
+              <p class="text-xs text-slate-400">Live state transitions and LSN snapshots from <code class="text-slate-300">/api/ha/status</code></p>
+            </div>
+            <div id="hot-ha-audit-list" class="space-y-2 max-h-[300px] overflow-y-auto pr-1 text-xs"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= PAGE: WARM PITR ================= -->
+      <section data-section="warm" class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+        <div class="rounded-xl border border-borderc bg-panel p-4 space-y-3 flex flex-col justify-between">
+          <div class="space-y-3">
+            <div>
+              <h2 class="text-base font-semibold text-white">Point-in-Time Recovery (PITR)</h2>
+              <p class="text-xs text-slate-400">Restores a base backup into an isolated container and replays WAL or binlogs to your target.</p>
+            </div>
+            <div class="space-y-2.5 text-xs">
+              <div>
+                <label class="block text-slate-400 mb-1">Database Engine</label>
+                <select id="warm-db" onchange="onWarmDbChange()" class="pg-input w-full px-3 py-2">
+                  <option value="pg-cluster">PostgreSQL 16 HA (WAL PITR)</option>
+                  <option value="mysql-prod">MySQL 8.0 Prod (Binlog PITR)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-slate-400 mb-1">Base Backup</label>
+                <select id="warm-backup" class="pg-input w-full px-3 py-2">
+                  <option value="">Auto-select latest PITR base backup</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-slate-400 mb-1">Target UTC Timestamp</label>
+                <input id="warm-target" type="text" placeholder="e.g. 2026-11-28T11:20:00Z" class="pg-input w-full px-3 py-2" />
+              </div>
+              <div id="warm-selected-badge" class="hidden rounded-lg border border-sky-500/40 bg-sky-950/30 px-3 py-2 text-xs text-sky-200 font-medium"></div>
+              <div id="warm-mysql-positions" class="hidden grid grid-cols-2 gap-2">
+                <div>
+                  <label class="block text-slate-400 mb-1">Start Position</label>
+                  <input id="warm-start-pos" type="number" placeholder="Auto" class="pg-input w-full px-2.5 py-1.5" />
+                </div>
+                <div>
+                  <label class="block text-slate-400 mb-1">Stop Position</label>
+                  <input id="warm-stop-pos" type="number" placeholder="Optional" class="pg-input w-full px-2.5 py-1.5" />
+                </div>
+              </div>
+            </div>
+            <div id="warm-plan-box" class="hidden rounded-lg border border-blue-500/30 bg-elevated p-3 text-xs space-y-1"></div>
+            <div id="warm-exec-log" class="rounded-lg bg-navy border border-borderc p-3 font-mono text-xs text-slate-400 max-h-36 overflow-y-auto space-y-1">
+              <div>Select a timeline point or enter a UTC timestamp.</div>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-borderc">
+            <button id="btn-warm-preview" onclick="previewWarmPlan(this)" class="pg-btn-secondary px-3.5 py-2 text-xs">
+              Preview Plan (Dry-Run)
+            </button>
+            <button id="btn-warm-execute" onclick="confirmAction('Execute Isolated WARM PITR', 'This provisions an isolated container and replays WAL/Binlogs to the selected point. Production is untouched.', () => executeWarmFromPage(document.getElementById('btn-warm-execute')))" class="pg-btn-primary px-3.5 py-2 text-xs">
+              Execute PITR
+            </button>
+          </div>
+        </div>
+
+        <div class="lg:col-span-2 rounded-xl border border-borderc bg-panel p-5 flex flex-col space-y-3">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 class="text-base font-semibold text-white">WAL &amp; Binlog Timeline</h2>
+              <p class="text-xs text-slate-400 mt-0.5">Click "Use Timestamp" on any event to populate the PITR target</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input id="tl-search" oninput="renderTimelineList()" type="text" placeholder="Search WAL segment, binlog, or description..." class="pg-input flex-1 min-w-[180px] px-3 py-1.5" />
+            <input id="tl-filter-ts" oninput="renderTimelineList()" type="text" placeholder="Timestamp prefix (e.g. 2026-11-28T06:)" class="pg-input w-full sm:w-56 px-2.5 py-1.5" />
+            <select id="tl-filter-engine" onchange="renderTimelineList()" class="pg-input px-2.5 py-1.5">
+              <option value="all">All Engines</option>
+              <option value="postgresql">PostgreSQL WAL</option>
+              <option value="mysql">MySQL Binlogs</option>
+            </select>
+            <button onclick="clearTimelineFilters()" class="pg-btn-neutral px-3 py-1.5 text-xs">Clear</button>
+          </div>
+          <div id="timeline-list" class="space-y-2 max-h-[440px] overflow-y-auto pr-1"></div>
+        </div>
+      </section>
+
+      <!-- ================= PAGE: COLD DR ================= -->
+      <section data-section="cold" class="space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+          <div class="rounded-xl border border-borderc bg-panel p-4 space-y-3 flex flex-col justify-between">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-base font-semibold text-white">COLD DR Readiness Breakdown</h2>
+                  <p class="text-xs text-slate-400">Live 5-factor score from <code class="text-slate-300">/api/cold/readiness</code></p>
+                </div>
+                <select id="readiness-db-select" onchange="renderReadinessPanel()" class="bg-elevated border border-borderc rounded-lg px-2.5 py-1 text-xs text-slate-200">
+                  <option value="pg-cluster">PostgreSQL 16 HA</option>
+                  <option value="mysql-prod">MySQL 8.0 Prod</option>
+                </select>
+              </div>
+              <div id="readiness-factors" class="space-y-2 text-xs"></div>
+            </div>
+          </div>
+
+          <div class="rounded-xl border border-borderc bg-panel p-4 space-y-3 flex flex-col justify-between">
+            <div class="space-y-3">
+              <div>
+                <h2 class="text-base font-semibold text-white">Provision Independent COLD Environment</h2>
+                <p class="text-xs text-slate-400">Spins up a separate container + dedicated volume from MinIO S3 and validates data integrity.</p>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                <div>
+                  <label class="block text-slate-400 mb-1">Database</label>
+                  <select id="cold-db" onchange="populateColdBackups()" class="pg-input w-full px-2.5 py-2">
+                    <option value="pg-cluster">PostgreSQL 16</option>
+                    <option value="mysql-prod">MySQL 8.0</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-slate-400 mb-1">Backup</label>
+                  <select id="cold-backup" class="pg-input w-full px-2.5 py-2">
+                    <option value="">Latest backup</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-slate-400 mb-1">Environment Name</label>
+                  <input id="cold-env-name" type="text" placeholder="e.g. cold-audit-01" class="pg-input w-full px-2.5 py-2" />
+                </div>
+              </div>
+              <div id="cold-plan-box" class="hidden rounded-lg border border-blue-500/30 bg-elevated p-3 text-xs space-y-1"></div>
+              <div id="cold-exec-log" class="rounded-lg bg-navy border border-borderc p-2.5 font-mono text-xs text-slate-400 max-h-28 overflow-y-auto space-y-1">
+                <div>Ready to validate or provision an isolated COLD environment.</div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-borderc">
+              <button id="btn-cold-preview" onclick="previewColdPlan(this)" class="pg-btn-secondary px-3.5 py-2 text-xs">
+                Preview Plan (Dry-Run)
+              </button>
+              <button id="btn-cold-execute" onclick="confirmAction('Provision COLD Environment', 'Provision a new isolated Docker container and volume from backup?', () => executeColdFromPage(document.getElementById('btn-cold-execute')))" class="pg-btn-primary px-3.5 py-2 text-xs">
+                Provision COLD Env
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-borderc bg-panel p-4 space-y-3">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 class="text-base font-semibold text-white">Isolated COLD Environments Inventory</h2>
+              <p class="text-xs text-slate-400">Dedicated ports (5640+ PG / 3420+ MySQL) and isolated volumes</p>
+            </div>
+            <select id="cold-filter-status" onchange="renderColdEnvsTable()" class="pg-input px-2.5 py-1.5 text-xs">
+              <option value="all">All Statuses</option>
+              <option value="RUNNING">RUNNING</option>
+              <option value="CLEANED_UP">CLEANED_UP</option>
+              <option value="FAILED">FAILED</option>
+            </select>
+          </div>
+          <div class="overflow-x-auto rounded-lg border border-borderc/60">
+            <table class="w-full text-left text-[13px]">
+              <thead class="text-xs text-slate-400 bg-elevated/60 border-b border-borderc uppercase tracking-wider">
+                <tr>
+                  <th class="py-2.5 px-3 font-medium">Environment</th>
+                  <th class="py-2.5 px-3 font-medium">Engine</th>
+                  <th class="py-2.5 px-3 font-medium">Container &amp; Volume</th>
+                  <th class="py-2.5 px-3 font-medium">Endpoint / Backup</th>
+                  <th class="py-2.5 px-3 font-medium">Validation</th>
+                  <th class="py-2.5 px-3 font-medium">Status</th>
+                  <th class="py-2.5 px-3 text-right font-medium">Cleanup</th>
+                </tr>
+              </thead>
+              <tbody id="cold-envs-table" class="divide-y divide-borderc/60"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= PAGE: AUDIT LOGS ================= -->
+      <section data-section="audit" class="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        <div class="rounded-xl border border-borderc bg-panel p-5 flex flex-col space-y-3">
+          <div>
+            <h2 class="text-base font-semibold text-white">Recovery &amp; RTO Audit Log</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Click any row to inspect execution steps and validation report</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input id="audit-search" oninput="renderRecoveryHistoryTable()" type="text" placeholder="Search ID, DB, or backup..." class="pg-input flex-1 min-w-[140px] px-3 py-1.5" />
+            <select id="audit-filter-strategy" onchange="renderRecoveryHistoryTable()" class="pg-input px-2.5 py-1.5">
+              <option value="all">All Strategies</option>
+              <option value="HOT">HOT</option>
+              <option value="WARM">WARM</option>
+              <option value="COLD">COLD</option>
+              <option value="FAILBACK_REJOIN">FAILBACK</option>
+            </select>
+            <select id="audit-filter-engine" onchange="renderRecoveryHistoryTable()" class="pg-input px-2.5 py-1.5">
+              <option value="all">All Engines</option>
+              <option value="postgresql">PostgreSQL</option>
+              <option value="mysql">MySQL</option>
+            </select>
+            <select id="audit-filter-status" onchange="renderRecoveryHistoryTable()" class="pg-input px-2.5 py-1.5">
+              <option value="all">All Statuses</option>
+              <option value="SUCCESS">SUCCESS</option>
+              <option value="FAILED">FAILED</option>
+              <option value="NOOP">NOOP</option>
+            </select>
+            <button onclick="clearAuditFilters()" class="pg-btn-neutral px-2.5 py-1.5 text-xs">Clear</button>
+          </div>
+          <div id="recovery-audit-scroll" class="overflow-x-auto max-h-[440px] overflow-y-auto rounded-lg border border-borderc/60">
+            <table class="w-full text-left text-[13px]">
+              <thead class="text-xs text-slate-400 border-b border-borderc uppercase sticky top-0 bg-elevated/95 backdrop-blur">
+                <tr>
+                  <th class="py-2.5 px-2.5 font-medium">Time</th>
+                  <th class="py-2.5 px-2.5 font-medium">DB</th>
+                  <th class="py-2.5 px-2.5 font-medium">Strategy</th>
+                  <th class="py-2.5 px-2.5 font-medium">Status</th>
+                  <th class="py-2.5 px-2.5 text-right font-medium">Actual RTO</th>
+                </tr>
+              </thead>
+              <tbody id="recovery-history-table" class="divide-y divide-borderc/60"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-borderc bg-panel p-5 flex flex-col space-y-3">
+          <div>
+            <h2 class="text-base font-semibold text-white">HA Failover &amp; Fencing Audit Events</h2>
+            <p class="text-xs text-slate-400 mt-0.5">State machine transitions, primary fencing checks, and LSN snapshots</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <input id="ha-audit-search" oninput="renderHaAuditLists()" type="text" placeholder="Search event, container, or error..." class="pg-input flex-1 min-w-[160px] px-3 py-1.5" />
+            <select id="ha-audit-filter-state" onchange="renderHaAuditLists()" class="pg-input px-2.5 py-1.5">
+              <option value="all">All States</option>
+              <option value="HEALTHY">HEALTHY</option>
+              <option value="FENCING_IN_PROGRESS">FENCING_IN_PROGRESS</option>
+              <option value="PRIMARY_FENCED">PRIMARY_FENCED</option>
+              <option value="PROMOTION_IN_PROGRESS">PROMOTION_IN_PROGRESS</option>
+              <option value="REJOIN_REQUIRED">REJOIN_REQUIRED</option>
+              <option value="FAILOVER_FAILED">FAILOVER_FAILED</option>
+            </select>
+            <button onclick="clearHaAuditFilters()" class="pg-btn-neutral px-2.5 py-1.5 text-xs">Clear</button>
+          </div>
+          <div id="ha-audit-list" class="space-y-2 max-h-[440px] overflow-y-auto pr-1 text-[13px]"></div>
+        </div>
+      </section>
+
+      <!-- ================= LAB CHAOS CONTROLS (HOT & WARM PAGES ONLY) ================= -->
+      <section data-section="hot warm" class="rounded-xl border border-amber-500/30 bg-panel p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-amber-300">Lab Fault Simulation</h2>
+          <p class="text-xs text-slate-400">Guarded demo triggers for testing HOT failover or WARM PITR recovery.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="confirmAction('Simulate Primary Outage', 'This will stop pgswitch-primary to simulate a primary crash for HOT failover testing.', () => triggerChaos('stop_primary', 'pg-cluster'))" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/40 transition">
+            Stop PG Primary
+          </button>
+          <button onclick="confirmAction('Simulate Table Drop (PostgreSQL)', 'This will drop the transactions table in ecommerce_db so you can test WARM PITR recovery.', () => triggerChaos('accidental_drop', 'pg-cluster'))" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border border-amber-500/40 transition">
+            Drop PG Table
+          </button>
+          <button onclick="confirmAction('Simulate Table Drop (MySQL)', 'This will drop the transactions table in orders_db so you can test MySQL WARM PITR.', () => triggerChaos('accidental_drop', 'mysql-prod'))" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-orange-600/20 hover:bg-orange-600/35 text-orange-300 border border-orange-500/40 transition">
+            Drop MySQL Table
+          </button>
+          <button onclick="confirmAction('Reset Sandbox Environment', 'This will safely restore the primary/standby cluster and re-seed sample tables.', () => resetChaos())" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 transition">
+            Reset Sandbox
+          </button>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Strategy-Aware Recovery Modal (HOT / WARM / COLD) -->
+  <div id="recover-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-panel border border-borderc rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-borderc pb-3">
+        <div>
+          <h3 class="text-lg font-semibold text-white">Execute Database Recovery</h3>
+          <p class="text-xs text-slate-400">Fields adapt automatically to the selected recovery strategy</p>
+        </div>
+        <button onclick="closeRecoverModal()" class="text-slate-400 hover:text-white p-1" aria-label="Close modal">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Target Database</label>
+          <select id="rec-db" onchange="syncModalFields()" class="w-full bg-elevated border border-borderc rounded-lg px-3 py-2 text-slate-100">
+            <option value="pg-cluster">PostgreSQL 16 HA (pg-cluster)</option>
+            <option value="mysql-prod">MySQL 8.0 Prod (mysql-prod)</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">Recovery Strategy</label>
+          <select id="rec-strategy" onchange="syncModalFields()" class="w-full bg-elevated border border-borderc rounded-lg px-3 py-2 text-slate-100">
+            <option value="HOT">HOT (HA Failover + Fencing)</option>
+            <option value="WARM">WARM (Isolated WAL/Binlog PITR)</option>
+            <option value="COLD">COLD (Isolated Container + Volume)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- HOT-only group -->
+      <div id="modal-hot-group" class="hidden">
+        <label class="flex items-start gap-2 text-xs text-amber-200/90 bg-amber-950/20 border border-amber-500/30 rounded-lg p-2.5 cursor-pointer">
+          <input id="rec-allow-loss" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-elevated text-amber-500" />
+          <span><strong>Authorize potentially lossy HOT failover</strong> (only needed if replication lag exceeds RPO threshold; original primary is always fenced first).</span>
+        </label>
+      </div>
+
+      <!-- Shared Backup Selector (WARM & COLD only) -->
+      <div id="modal-backup-group" class="hidden text-xs">
+        <label class="block text-slate-400 mb-1">Base Backup</label>
+        <select id="rec-backup" class="w-full bg-elevated border border-borderc rounded-lg px-3 py-2 text-slate-100">
+          <option value="">Auto-select latest compatible backup</option>
+        </select>
+      </div>
+
+      <!-- WARM-only group -->
+      <div id="modal-warm-group" class="hidden space-y-2.5 text-xs">
+        <div>
+          <label class="block text-slate-400 mb-1">PITR Target UTC Timestamp</label>
+          <input id="rec-target" type="text" placeholder="e.g. 2026-11-28T11:20:00Z" class="w-full bg-elevated border border-borderc rounded-lg px-3 py-2 text-slate-100" />
+        </div>
+        <div id="modal-mysql-pos-group" class="hidden grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-400 mb-1">Start Pos (MySQL Binlog)</label>
+            <input id="rec-start-pos" type="number" placeholder="Auto" class="w-full bg-elevated border border-borderc rounded-lg px-3 py-1.5 text-slate-100" />
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">Stop Pos (MySQL Binlog)</label>
+            <input id="rec-stop-pos" type="number" placeholder="Optional" class="w-full bg-elevated border border-borderc rounded-lg px-3 py-1.5 text-slate-100" />
+          </div>
+        </div>
+      </div>
+
+      <!-- COLD-only group -->
+      <div id="modal-cold-group" class="hidden text-xs">
+        <label class="block text-slate-400 mb-1">COLD Recovery Environment Name</label>
+        <input id="rec-env-name" type="text" placeholder="e.g. cold-audit-01" class="w-full bg-elevated border border-borderc rounded-lg px-3 py-2 text-slate-100" />
+      </div>
+
+      <div id="rec-plan-box" class="hidden rounded-xl border border-blue-500/30 bg-elevated p-3 text-xs space-y-1.5"></div>
+
+      <div class="rounded-xl bg-elevated border border-borderc p-4 flex items-center justify-between">
+        <div>
+          <div class="text-xs uppercase tracking-wider text-slate-400">Live RTO Stopwatch</div>
+          <div id="rto-stopwatch" class="text-2xl font-mono font-bold text-sky-400 mt-0.5">0 ms</div>
+        </div>
+        <span id="rec-status-pill" class="px-2.5 py-1 rounded-full text-xs font-medium bg-slate-900 text-slate-300 border border-borderc">Ready</span>
+      </div>
+
+      <div class="rounded-xl bg-navy border border-borderc p-3 font-mono text-xs text-slate-300 max-h-44 overflow-y-auto space-y-1" id="rec-logs">
+        <div class="text-slate-500">Awaiting recovery execution...</div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-borderc">
+        <button onclick="previewRecoveryPlan(this)" class="pg-btn-secondary px-3.5 py-2 text-xs">
+          Preview Plan (Dry-Run)
+        </button>
+        <div class="flex items-center gap-2">
+          <button onclick="closeRecoverModal()" class="pg-btn-neutral px-4 py-2 text-xs">Close</button>
+          <button id="btn-run-recover" onclick="runRecovery(this)" class="pg-btn-primary px-4 py-2 text-xs">
+            Execute Recovery
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog Modal -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-panel border border-borderc rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+      <h3 id="confirm-title" class="text-base font-semibold text-white">Confirm Action</h3>
+      <p id="confirm-message" class="text-xs text-slate-300 leading-relaxed"></p>
+      <div class="flex justify-end gap-2 pt-1">
+        <button onclick="closeConfirmModal()" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-elevated hover:bg-slate-800 text-slate-200 border border-borderc">Cancel</button>
+        <button id="confirm-ok-btn" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/velaris.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
